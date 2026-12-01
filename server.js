@@ -120,6 +120,19 @@ app.use((req, res, next) => {
 
 // Aplica CORS para todas as rotas (para requisições não-OPTIONS)
 app.use(cors((req, callback) => {
+  // Endpoints de retorno/callback 3DS recebem redirecionamentos e POSTs de navegador
+  // vindos de domínios da Rede ou do ACS do banco (incluindo Origin: null)
+  const isThreeDSecurePath = req.path === '/api/3ds/callback' ||
+    req.path === '/api/3ds/success' ||
+    req.path === '/api/3ds/failure';
+  if (isThreeDSecurePath) {
+    return callback(null, {
+      origin: true,
+      credentials: false,
+      methods: ['GET', 'POST', 'OPTIONS']
+    });
+  }
+
   const selfOrigin = getSelfOrigin(req);
   const corsOptions = {
     origin: function (origin, originCallback) {

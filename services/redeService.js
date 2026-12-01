@@ -48,6 +48,68 @@ function generateCorrelationId() {
 }
 
 /**
+ * Monta as URLs de retorno e callback do 3DS (máximo 87 caracteres conforme e-Rede)
+ * @returns {Array<{kind: string, url: string}>}
+ */
+function buildThreeDSecureUrls() {
+  let baseUrl = process.env.BASE_URL || process.env.CUSTOM_DOMAIN;
+
+  if (!baseUrl) {
+    if (process.env.VERCEL_URL) {
+      baseUrl = `https://${process.env.VERCEL_URL}`;
+    } else {
+      baseUrl = 'https://financiamentosolsticio.vercel.app';
+    }
+  }
+
+  baseUrl = baseUrl.replace(/\/$/, '');
+
+  const urls = [
+    { kind: 'threeDSecureCallback', url: `${baseUrl}/api/3ds/callback` },
+    { kind: 'threeDSecureSuccess', url: `${baseUrl}/api/3ds/success` },
+    { kind: 'threeDSecureFailure', url: `${baseUrl}/api/3ds/failure` }
+  ];
+
+  for (const entry of urls) {
+    if (entry.url.length > 87) {
+      console.error(`❌ URL 3DS (${entry.kind}) muito longa! Máximo permitido: 87 caracteres`);
+      console.error(`   URL: ${entry.url.length} caracteres - ${entry.url}`);
+      throw new Error(`URL 3DS (${entry.kind}) excede o limite de 87 caracteres. Configure BASE_URL ou CUSTOM_DOMAIN com um domínio mais curto.`);
+    }
+  }
+
+  return urls;
+}
+
+/**
+ * Loga resumo seguro da resposta da e-Rede (sem dados sensíveis de cartão)
+ * @param {string} contextLabel
+ * @param {Object} data
+ */
+function logRedeResponseSummary(contextLabel, data) {
+  if (!data || typeof data !== 'object') return;
+  console.log(`📋 Resumo e-Rede (${contextLabel}):`, JSON.stringify({
+    tid: data.tid || null,
+    nsu: data.nsu || null,
+    reference: data.reference || null,
+    returnCode: data.returnCode || null,
+    returnMessage: data.returnMessage || null,
+    brand: data.brand ? {
+      name: data.brand.name || null,
+      returnCode: data.brand.returnCode || null,
+      returnMessage: data.brand.returnMessage || null,
+      authorizationCode: data.brand.authorizationCode || null,
+      brandTid: data.brand.brandTid || null
+    } : null,
+    threeDSecure: data.threeDSecure ? {
+      returnCode: data.threeDSecure.returnCode || null,
+      returnMessage: data.threeDSecure.returnMessage || null,
+      hasUrl: Boolean(data.threeDSecure.url)
+    } : null
+  }));
+}
+
+/**
  * Obtém access_token via OAuth 2.0 (conforme nova documentação e-Rede)
  * O token é válido por 24 minutos e é cacheado para evitar requisições desnecessárias
  * @returns {Promise<string>} Access token
@@ -798,46 +860,13 @@ async function createCreditCardTransaction(txid, valor, cartaoData, parcelas = 1
         )) // Permite outros campos como challengePreference, eci, cavv, xid, etc. (SEM device e billing)
       };
 
-      // URLs de callback são obrigatórias quando usa 3DS/DataOnly
-      // Mesmo com embedded: true, precisamos enviar URLs de sucesso e falha
-      // IMPORTANTE: URLs devem ter no máximo 87 caracteres conforme documentação e-Rede
-      // Documentação: https://developer.userede.com.br/e-rede
-      let baseUrl = process.env.BASE_URL || process.env.CUSTOM_DOMAIN;
-      
-      // Se não tiver domínio customizado, tenta usar VERCEL_URL (domínio da Vercel)
-      if (!baseUrl) {
-        if (process.env.VERCEL_URL) {
-          baseUrl = `https://${process.env.VERCEL_URL}`;
-        } else {
-          // Fallback para domínio conhecido
-          baseUrl = 'https://financiamentosolsticio.vercel.app';
-        }
-      }
-      
-      // Garante que baseUrl não tenha trailing slash
-      baseUrl = baseUrl.replace(/\/$/, '');
-      
-      // URLs devem ser curtas (máximo 87 caracteres conforme documentação)
-      // Usa uma única rota de callback que processa success e failure
-      const callbackUrl = `${baseUrl}/api/3ds/callback`;
-      
-      // Valida tamanho da URL (máximo 87 caracteres)
-      if (callbackUrl.length > 87) {
-        console.error(`❌ URL de callback muito longa! Máximo permitido: 87 caracteres`);
-        console.error(`   Callback URL: ${callbackUrl.length} caracteres - ${callbackUrl}`);
-        throw new Error(`URL de callback 3DS excede o limite de 87 caracteres. Configure BASE_URL ou CUSTOM_DOMAIN com um domínio mais curto.`);
-      }
-      
-      // Conforme documentação, podemos usar threeDSecureCallback para uma única URL
-      requestBody.urls = [
-        {
-          kind: 'threeDSecureCallback',
-          url: callbackUrl
-        }
-      ];
+      // URLs de callback e redirecionamento 3DS (máximo 87 caracteres conforme documentação e-Rede)
+      requestBody.urls = buildThreeDSecureUrls();
 
       console.log('🔒 Transação com autenticação 3DS/DataOnly ativada');
-      console.log(`📋 URL de callback 3DS: ${callbackUrl}`);
+      requestBody.urls.forEach(({ kind, url }) => {
+        console.log(`📋 URL 3DS (${kind}): ${url}`);
+      });
       
       // AVISO: Conforme documentação e-Rede:
       // "Não é possível fazer simulações de Iframe com 3DS em sandbox"
@@ -872,7 +901,8 @@ async function createCreditCardTransaction(txid, valor, cartaoData, parcelas = 1
       {
         headers: {
             ...authHeaders,
-          'X-Request-Id': correlationId
+          'X-Request-Id': correlationId,
+          'Transaction-Response': 'brand-return-opened'
         }
       }
     );
@@ -898,7 +928,8 @@ async function createCreditCardTransaction(txid, valor, cartaoData, parcelas = 1
             {
               headers: {
                 ...authHeaders,
-                'X-Request-Id': generateCorrelationId() // Novo correlation ID
+                'X-Request-Id': generateCorrelationId(), // Novo correlation ID
+                'Transaction-Response': 'brand-return-opened'
               }
             }
           );
@@ -914,6 +945,7 @@ async function createCreditCardTransaction(txid, valor, cartaoData, parcelas = 1
     }
 
     console.log('✅ TRANSAÇÃO DE CRÉDITO e-Rede CRIADA COM SUCESSO!');
+    logRedeResponseSummary('crédito', response.data);
 
     // Detecta returnCode 220 (requer autenticação 3DS com redirecionamento)
     if (response.data.returnCode === '220' && response.data.threeDSecure?.url) {
@@ -1234,46 +1266,13 @@ async function createDebitCardTransaction(txid, valor, cartaoData, bandeira = nu
         )) // Permite outros campos como challengePreference, eci, cavv, xid, etc. (SEM device e billing)
       };
 
-      // URLs de callback são obrigatórias quando usa 3DS/DataOnly
-      // Mesmo com embedded: true, precisamos enviar URLs de sucesso e falha
-      // IMPORTANTE: URLs devem ter no máximo 87 caracteres conforme documentação e-Rede
-      // Documentação: https://developer.userede.com.br/e-rede
-      let baseUrl = process.env.BASE_URL || process.env.CUSTOM_DOMAIN;
-      
-      // Se não tiver domínio customizado, tenta usar VERCEL_URL (domínio da Vercel)
-      if (!baseUrl) {
-        if (process.env.VERCEL_URL) {
-          baseUrl = `https://${process.env.VERCEL_URL}`;
-        } else {
-          // Fallback para domínio conhecido
-          baseUrl = 'https://financiamentosolsticio.vercel.app';
-        }
-      }
-      
-      // Garante que baseUrl não tenha trailing slash
-      baseUrl = baseUrl.replace(/\/$/, '');
-      
-      // URLs devem ser curtas (máximo 87 caracteres conforme documentação)
-      // Usa uma única rota de callback que processa success e failure
-      const callbackUrl = `${baseUrl}/api/3ds/callback`;
-      
-      // Valida tamanho da URL (máximo 87 caracteres)
-      if (callbackUrl.length > 87) {
-        console.error(`❌ URL de callback muito longa! Máximo permitido: 87 caracteres`);
-        console.error(`   Callback URL: ${callbackUrl.length} caracteres - ${callbackUrl}`);
-        throw new Error(`URL de callback 3DS excede o limite de 87 caracteres. Configure BASE_URL ou CUSTOM_DOMAIN com um domínio mais curto.`);
-      }
-      
-      // Conforme documentação, podemos usar threeDSecureCallback para uma única URL
-      requestBody.urls = [
-        {
-          kind: 'threeDSecureCallback',
-          url: callbackUrl
-        }
-      ];
+      // URLs de callback e redirecionamento 3DS (máximo 87 caracteres conforme documentação e-Rede)
+      requestBody.urls = buildThreeDSecureUrls();
 
       console.log('🔒 Transação DÉBITO com autenticação 3DS ativada');
-      console.log(`📋 URL de callback 3DS: ${callbackUrl}`);
+      requestBody.urls.forEach(({ kind, url }) => {
+        console.log(`📋 URL 3DS (${kind}): ${url}`);
+      });
       
       // AVISO: Conforme documentação e-Rede:
       // "Não é possível fazer simulações de Iframe com 3DS em sandbox"
@@ -1306,12 +1305,14 @@ async function createDebitCardTransaction(txid, valor, cartaoData, bandeira = nu
       {
         headers: {
           ...authHeaders,
-          'X-Request-Id': correlationId
+          'X-Request-Id': correlationId,
+          'Transaction-Response': 'brand-return-opened'
         }
       }
     );
 
     console.log('✅ TRANSAÇÃO DE DÉBITO e-Rede CRIADA COM SUCESSO!');
+    logRedeResponseSummary('débito', response.data);
 
     // Detecta returnCode 220 (requer autenticação 3DS com redirecionamento)
     if (response.data.returnCode === '220' && response.data.threeDSecure?.url) {
@@ -1393,12 +1394,14 @@ async function consultTransaction(tid) {
       {
         headers: {
           ...authHeaders,
-          'X-Request-Id': correlationId
+          'X-Request-Id': correlationId,
+          'Transaction-Response': 'brand-return-opened'
         }
       }
     );
 
     console.log('✅ TRANSAÇÃO e-Rede CONSULTADA COM SUCESSO!');
+    logRedeResponseSummary('consulta', response.data);
 
     // Determina tipo de pagamento baseado no kind
     let tipoPagamento = 'PIX';
@@ -1415,6 +1418,7 @@ async function consultTransaction(tid) {
       tipo_pagamento: tipoPagamento,
       valor: response.data.amount ? parseFloat(response.data.amount) / 100 : null,
       bandeira: response.data.card?.brand || null,
+      brand: response.data.brand || null,
       parcelas: response.data.installments || null,
       criadoEm: response.data.dateTime || null,
       atualizadoEm: response.data.dateTime || null,
@@ -1624,7 +1628,8 @@ async function queryTransactionByReference(reference) {
       {
         headers: {
           ...authHeaders,
-          'X-Request-Id': generateCorrelationId()
+          'X-Request-Id': generateCorrelationId(),
+          'Transaction-Response': 'brand-return-opened'
         }
       }
     );

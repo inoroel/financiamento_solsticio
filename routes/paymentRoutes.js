@@ -497,11 +497,12 @@ router.post('/gerar-pagamento', createChargeLimiter, async (req, res) => {
         console.log('ℹ️  Zero Dollar não necessário (transação normal, sem armazenar cartão)');
       }
 
-      // Tokenização de Bandeira: OBRIGATÓRIA apenas para Visa
-      // Conforme documentação: https://developer.userede.com.br/e-rede
+      // Tokenização de Bandeira: utilizada apenas ao armazenar cartão (ou se habilitada via env),
+      // pois a API da Rede executa Zero Dollar internamente (desabilitado no PV e gera tarifa por validação)
       const bandeiraLower = (cartaoProcessado.bandeira || '').toLowerCase();
-      if (bandeiraLower === 'visa') {
-        console.log(`🔐 Tokenizando cartão ${bandeiraLower.toUpperCase()} (obrigatório para Visa)...`);
+      const deveTokenizarBandeira = vaiArmazenarCartao || process.env.REDE_ENABLE_NETWORK_TOKENIZATION === 'true';
+      if (bandeiraLower === 'visa' && deveTokenizarBandeira) {
+        console.log(`🔐 Tokenizando cartão ${bandeiraLower.toUpperCase()}...`);
         
         // Se já temos um token de rede, não precisa tokenizar novamente
         if (!cartaoProcessado.networkToken && cartaoProcessado.cardNumber) {
@@ -527,6 +528,8 @@ router.post('/gerar-pagamento', createChargeLimiter, async (req, res) => {
             console.warn(`⚠️  Tokenização de bandeira falhou para ${bandeiraLower.toUpperCase()}, continuando com token padrão`);
           }
         }
+      } else if (bandeiraLower === 'visa') {
+        console.log('ℹ️  Tokenização de bandeira ignorada para transação avulsa Visa (Zero Dollar desabilitado no PV)');
       }
 
       // 3DS/DataOnly: DataOnly para Visa/Mastercard (melhor aprovação, sem liability shift)
@@ -752,11 +755,12 @@ router.post('/gerar-pagamento', createChargeLimiter, async (req, res) => {
         console.log('ℹ️  Zero Dollar não necessário (transação normal, sem armazenar cartão)');
       }
 
-      // Tokenização de Bandeira: OBRIGATÓRIA apenas para Visa
-      // Conforme documentação: https://developer.userede.com.br/e-rede
+      // Tokenização de Bandeira: utilizada apenas ao armazenar cartão (ou se habilitada via env),
+      // pois a API da Rede executa Zero Dollar internamente (desabilitado no PV e gera tarifa por validação)
       const bandeiraLower = (cartaoProcessado.bandeira || '').toLowerCase();
-      if (bandeiraLower === 'visa') {
-        console.log(`🔐 Tokenizando cartão ${bandeiraLower.toUpperCase()} (obrigatório para Visa)...`);
+      const deveTokenizarBandeira = vaiArmazenarCartao || process.env.REDE_ENABLE_NETWORK_TOKENIZATION === 'true';
+      if (bandeiraLower === 'visa' && deveTokenizarBandeira) {
+        console.log(`🔐 Tokenizando cartão ${bandeiraLower.toUpperCase()}...`);
         
         if (!cartaoProcessado.networkToken && cartaoProcessado.cardNumber) {
           const tokenizationResult = await tokenizeCard(
@@ -781,6 +785,8 @@ router.post('/gerar-pagamento', createChargeLimiter, async (req, res) => {
             console.warn(`⚠️  Tokenização de bandeira falhou para ${bandeiraLower.toUpperCase()}, continuando com token padrão`);
           }
         }
+      } else if (bandeiraLower === 'visa') {
+        console.log('ℹ️  Tokenização de bandeira ignorada para transação avulsa Visa (Zero Dollar desabilitado no PV)');
       }
 
       // 3DS é OBRIGATÓRIO para débito (conforme documentação e-Rede)
@@ -2336,6 +2342,88 @@ router.post('/3ds/callback', async (req, res) => {
     });
   }
 });
+
+/**
+ * Monta handler para páginas de retorno do pop-up 3DS (threeDSecureSuccess / threeDSecureFailure).
+ * Não altera o banco (a confirmação oficial continua sendo feita em POST /api/3ds/callback).
+ * @param {'success' | 'failure'} status
+ */
+function handleThreeDSecureReturn(status) {
+  const isSuccess = status === 'success';
+  const title = isSuccess ? 'Autenticação concluída' : 'Autenticação não concluída';
+  const heading = isSuccess ? 'Autenticação concluída' : 'Autenticação não concluída';
+  const description = isSuccess
+    ? 'A verificação do banco foi finalizada. A tela da doação será atualizada automaticamente.'
+    : 'A verificação do banco não foi concluída. Você pode fechar esta janela e tentar novamente na tela da doação.';
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${title}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 24px; display: flex; min-height: 100vh; box-sizing: border-box; align-items: center; justify-content: center; background: #f8fafc; color: #0f172a; }
+    .card { max-width: 380px; width: 100%; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; text-align: center; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06); }
+    h1 { font-size: 1.15rem; margin: 0 0 10px; }
+    p { font-size: 0.95rem; line-height: 1.5; color: #475569; margin: 0 0 18px; }
+    button { background: #0f172a; color: #ffffff; border: 0; border-radius: 8px; padding: 10px 18px; font-size: 0.95rem; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${heading}</h1>
+    <p>${description}</p>
+    <button type="button" id="close-btn">Fechar janela</button>
+  </div>
+  <script>
+    (function () {
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: 'rede-3ds-return', status: '${status}' }, '*');
+        }
+      } catch (e) {}
+      var btn = document.getElementById('close-btn');
+      if (btn) {
+        btn.addEventListener('click', function () {
+          window.close();
+        });
+      }
+      setTimeout(function () {
+        try { window.close(); } catch (e) {}
+      }, 1200);
+    })();
+  </script>
+</body>
+</html>`;
+
+  return (req, res) => {
+    const query = req.query && typeof req.query === 'object' ? req.query : {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const safeMeta = {
+      method: req.method,
+      status,
+      tid: body.tid || query.tid || null,
+      reference: body.reference || query.reference || null,
+      nsu: body.nsu || query.nsu || null,
+      returnCode: body.returnCode || query.returnCode || null,
+      returnMessage: body.returnMessage || query.returnMessage || null,
+      threeDSecure: body.threeDSecure || query.threeDSecure || null
+    };
+    console.log('🔁 Retorno visual 3DS recebido:', JSON.stringify(safeMeta));
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
+    return res.status(200).send(html);
+  };
+}
+
+router.get('/3ds/success', handleThreeDSecureReturn('success'));
+router.post('/3ds/success', handleThreeDSecureReturn('success'));
+router.get('/3ds/failure', handleThreeDSecureReturn('failure'));
+router.post('/3ds/failure', handleThreeDSecureReturn('failure'));
 
 /**
  * GET /api/doadores
