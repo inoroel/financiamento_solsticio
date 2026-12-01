@@ -44,6 +44,13 @@ function handleServiceError(res, error, fallbackMessage) {
   return res.status(500).json({ error: fallbackMessage });
 }
 
+// Garante que respostas administrativas nunca sejam cacheadas pelo navegador ou CDN
+router.use((req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
+
 // Todas as rotas abaixo exigem sessão administrativa válida
 router.use(requireAdmin);
 

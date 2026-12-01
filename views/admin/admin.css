@@ -588,6 +588,11 @@ button:focus-visible,
   background: var(--surface);
 }
 
+.table-wrapper-full {
+  max-block-size: none;
+  overflow-y: visible;
+}
+
 table {
   width: 100%;
   border-collapse: separate;

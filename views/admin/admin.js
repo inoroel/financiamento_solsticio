@@ -63,6 +63,7 @@
     resetUserFormBtn: document.getElementById('reset-user-form-btn'),
     userCreateResult: document.getElementById('user-create-result'),
     adminManageResult: document.getElementById('admin-manage-result'),
+    adminsTableCaption: document.getElementById('admins-table-caption'),
     adminsTbody: document.getElementById('admins-tbody'),
     permTabCheckboxes: Array.from(document.querySelectorAll('#user-tabs-fieldset input[name="allowed_tabs"]')),
     confirmDialog: document.getElementById('confirm-dialog'),
@@ -654,6 +655,7 @@
       ...options,
       method,
       headers,
+      cache: 'no-store',
       credentials: 'same-origin'
     });
 
@@ -1020,11 +1022,15 @@
       return;
     }
     if (!response.ok) {
+      if (els.adminsTableCaption) els.adminsTableCaption.textContent = 'Contas autorizadas';
       renderEmptyRow(els.adminsTbody, 5, body?.error || 'Erro ao carregar usuários.');
       return;
     }
 
     allUsers = Array.isArray(body?.admins) ? body.admins : [];
+    if (els.adminsTableCaption) {
+      els.adminsTableCaption.textContent = `Contas autorizadas (${allUsers.length})`;
+    }
     if (allUsers.length === 0) {
       renderEmptyRow(els.adminsTbody, 5, 'Nenhum usuário cadastrado.');
       return;
@@ -3054,22 +3060,15 @@
 
       const saved = body?.admin || { email, allowedTabs };
       const tabSummary = (saved.allowedTabs || []).map((t) => TAB_LABELS[t] || t).join(', ');
-      if (isEdit) {
-        resetUserForm();
-        usersSubtabsController?.activate(els.subtabUsuariosLista, true);
-        showBanner(
-          els.adminManageResult,
-          `Permissões de ${saved.email} atualizadas (${tabSummary || 'sem abas'}).`,
-          'success'
-        );
-      } else {
-        resetUserForm();
-        showBanner(
-          els.userCreateResult,
-          `Usuário ${saved.email} criado com acesso a: ${tabSummary || 'nenhuma aba'}.`,
-          'success'
-        );
-      }
+      resetUserForm();
+      usersSubtabsController?.activate(els.subtabUsuariosLista, true);
+      showBanner(
+        els.adminManageResult,
+        isEdit
+          ? `Permissões de ${saved.email} atualizadas (${tabSummary || 'sem abas'}).`
+          : `Usuário ${saved.email} criado com acesso a: ${tabSummary || 'nenhuma aba'}.`,
+        'success'
+      );
     } catch (_) {
       showBanner(els.userCreateResult, 'Erro de conexão ao salvar usuário.', 'error');
     } finally {
@@ -3323,6 +3322,12 @@
     els.refreshDeliveriesBtn.addEventListener('click', loadDeliveries);
 
     els.refreshAdminsBtn.addEventListener('click', loadAdmins);
+    els.tabAdmins.addEventListener('click', () => {
+      if (canAccessUsersSection()) loadAdmins();
+    });
+    els.subtabUsuariosLista.addEventListener('click', () => {
+      if (canAccessUsersSection()) loadAdmins();
+    });
     els.goCreateUserBtn.addEventListener('click', () => {
       resetUserForm();
       hideBanner(els.userCreateResult);
@@ -3331,6 +3336,7 @@
     });
     els.backToUsersListBtn.addEventListener('click', () => {
       usersSubtabsController?.activate(els.subtabUsuariosLista, true);
+      if (canAccessUsersSection()) loadAdmins();
     });
     els.newUserRoleUser.addEventListener('change', () => {
       syncCreateUserFormPermissions();
