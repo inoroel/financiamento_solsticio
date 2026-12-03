@@ -84,15 +84,8 @@
     panelDoacao: document.getElementById('panel-doacao'),
     panelApiDocs: document.getElementById('panel-api-docs'),
     panelAdmins: document.getElementById('panel-admins'),
-    apiDocsSummary: document.getElementById('api-docs-summary'),
-    apiDocsBaseUrl: document.getElementById('api-docs-base-url'),
-    apiDocsCopyBaseBtn: document.getElementById('api-docs-copy-base-btn'),
-    apiDocsDownloadMdBtn: document.getElementById('api-docs-download-md-btn'),
     apiDocsToggleAllBtn: document.getElementById('api-docs-toggle-all-btn'),
     apiDocsStatus: document.getElementById('api-docs-status'),
-    apiDocsHighlights: document.getElementById('api-docs-highlights'),
-    apiDocsNotes: document.getElementById('api-docs-notes'),
-    apiDocsRecipesList: document.getElementById('api-docs-recipes-list'),
     apiDocsSearch: document.getElementById('api-docs-search'),
     apiDocsCategoryFilters: document.getElementById('api-docs-category-filters'),
     apiDocsCount: document.getElementById('api-docs-count'),
@@ -2973,108 +2966,6 @@
     return code;
   }
 
-  function renderApiDocsOverview(docs) {
-    els.apiDocsBaseUrl.textContent = docs.meta?.baseUrl || window.location.origin;
-    if (docs.meta?.summary && els.apiDocsSummary) {
-      els.apiDocsSummary.textContent = docs.meta.summary;
-    }
-
-    const highlights = Array.isArray(docs.highlights) ? docs.highlights : [];
-    const hlNodes = highlights.map((item) => {
-      const card = document.createElement('div');
-      card.className = 'api-highlight-card';
-
-      const label = document.createElement('div');
-      label.className = 'api-highlight-label';
-      label.textContent = item.title;
-
-      const value = document.createElement('div');
-      value.className = 'api-highlight-value';
-      value.textContent = item.value;
-
-      const desc = document.createElement('p');
-      desc.className = 'api-highlight-desc';
-      desc.textContent = item.description;
-
-      card.append(label, value, desc);
-      return card;
-    });
-    els.apiDocsHighlights.replaceChildren(...hlNodes);
-
-    const notes = Array.isArray(docs.importantNotes) ? docs.importantNotes : [];
-    const noteNodes = notes.map((note) => {
-      const box = document.createElement('div');
-      box.className = `api-note-item${note.level === 'warning' ? ' is-warning' : ''}`;
-
-      const strong = document.createElement('strong');
-      strong.textContent = note.title;
-
-      const span = document.createElement('span');
-      span.textContent = note.text;
-
-      box.append(strong, span);
-      return box;
-    });
-    els.apiDocsNotes.replaceChildren(...noteNodes);
-  }
-
-  function renderApiRecipes(recipes) {
-    if (!Array.isArray(recipes) || recipes.length === 0) {
-      els.apiDocsRecipesList.replaceChildren();
-      return;
-    }
-
-    const nodes = recipes.map((recipe, idx) => {
-      const details = document.createElement('details');
-      details.className = 'api-endpoint-card';
-      if (idx === 0) details.open = true;
-
-      const summary = document.createElement('summary');
-      summary.className = 'api-endpoint-summary';
-
-      const badge = document.createElement('span');
-      badge.className = 'tab-badge';
-      badge.textContent = 'Guia';
-
-      const title = document.createElement('span');
-      title.className = 'api-endpoint-path';
-      title.textContent = recipe.title;
-
-      const sub = document.createElement('span');
-      sub.className = 'api-endpoint-title';
-      sub.textContent = recipe.summary;
-
-      summary.append(badge, title, sub);
-
-      const body = document.createElement('div');
-      body.className = 'api-endpoint-body';
-
-      if (Array.isArray(recipe.steps) && recipe.steps.length > 0) {
-        const ol = document.createElement('ol');
-        ol.className = 'api-steps-list';
-        for (const step of recipe.steps) {
-          const li = document.createElement('li');
-          li.textContent = step;
-          ol.append(li);
-        }
-        body.append(ol);
-      }
-
-      if (recipe.code) {
-        body.append(
-          createCodeShell({
-            tabs: [{ label: recipe.codeLabel || 'JavaScript', content: recipe.code }]
-          })
-        );
-      }
-
-      details.append(summary, body);
-      return details;
-    });
-
-    els.apiDocsRecipesList.replaceChildren(...nodes);
-  }
-
   function renderApiCategoryFilters(categories) {
     const list = Array.isArray(categories) ? categories : [{ id: 'all', label: 'Todos' }];
     const nodes = list.map((cat) => {
@@ -3517,85 +3408,6 @@
     syncApiDocsToggleAllState();
   }
 
-  function buildApiDocsMarkdown(docs) {
-    const baseUrl = docs.meta?.baseUrl || window.location.origin;
-    const lines = [
-      `# ${docs.meta?.title || 'API Pública — Financiamento Solstício'}`,
-      '',
-      `**Base URL:** \`${baseUrl}\`  `,
-      `**Versão:** ${docs.meta?.version || '2.0'}  `,
-      '',
-      docs.meta?.summary || '',
-      '',
-      '## Avisos Importantes',
-      ''
-    ];
-
-    for (const note of docs.importantNotes || []) {
-      lines.push(`- **${note.title}:** ${note.text}`);
-    }
-
-    lines.push('', '## Guias Rápidos (Receitas Frontend)', '');
-    for (const recipe of docs.recipes || []) {
-      lines.push(`### ${recipe.title}`, '', recipe.summary, '');
-      (recipe.steps || []).forEach((s, i) => lines.push(`${i + 1}. ${s}`));
-      if (recipe.code) {
-        lines.push('', '```js', recipe.code, '```');
-      }
-      lines.push('');
-    }
-
-    lines.push('## Endpoints', '');
-    for (const ep of docs.endpoints || []) {
-      lines.push(`### \`${ep.method} ${ep.path}\` — ${ep.title}`, '');
-      lines.push(ep.summary, '', ep.description || '', '');
-      lines.push(`- **Autenticação:** ${ep.auth || 'Público'}`);
-      lines.push(`- **Rate limit:** ${ep.rateLimit || 'Padrão'}`);
-      lines.push(`- **Cache:** ${ep.cachePolicy || 'Padrão'}`, '');
-
-      if (ep.params?.length) {
-        lines.push('| Parâmetro | Local | Tipo | Obrigatório | Descrição |');
-        lines.push('|---|---|---|---|---|');
-        for (const p of ep.params) {
-          lines.push(`| \`${p.name}\` | ${p.location} | \`${p.type}\` | ${p.required ? 'Sim' : 'Não'} | ${p.description} |`);
-        }
-        lines.push('');
-      }
-
-      if (ep.requestVariants?.length) {
-        for (const v of ep.requestVariants) {
-          lines.push(`#### Payload (${v.label})`, '');
-          if (v.note) lines.push(v.note, '');
-          lines.push('```json', JSON.stringify(v.body, null, 2), '```', '');
-          lines.push('```js', buildFetchSnippet(baseUrl, ep, v.body), '```', '');
-        }
-      } else {
-        lines.push('```js', buildFetchSnippet(baseUrl, ep), '```', '');
-      }
-
-      for (const r of ep.responses || []) {
-        lines.push(`#### Resposta (${r.label || r.status})`, '', '```json', JSON.stringify(r.body, null, 2), '```', '');
-      }
-    }
-
-    return lines.join('\n');
-  }
-
-  function downloadApiDocsMarkdown() {
-    if (!apiDocsData) return;
-    const md = buildApiDocsMarkdown(apiDocsData);
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'api-financiamento-solsticio.md';
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showBanner(els.apiDocsStatus, 'Arquivo api-financiamento-solsticio.md baixado.', 'success');
-  }
-
   async function loadApiDocs() {
     if (!hasTab('api')) return;
     hideBanner(els.apiDocsStatus);
@@ -3612,8 +3424,6 @@
     }
 
     apiDocsData = body.data;
-    renderApiDocsOverview(apiDocsData);
-    renderApiRecipes(apiDocsData.recipes);
     renderApiCategoryFilters(apiDocsData.categories);
     renderApiEndpoints();
   }
@@ -3947,13 +3757,9 @@
     els.deliveriesTbody.replaceChildren();
     els.goalsTbody.replaceChildren();
     els.goalDonorsTbody.replaceChildren();
-    els.apiDocsHighlights.replaceChildren();
-    els.apiDocsNotes.replaceChildren();
-    els.apiDocsRecipesList.replaceChildren();
     els.apiDocsCategoryFilters.replaceChildren();
     els.apiDocsEndpointsList.replaceChildren();
     if (els.apiDocsSearch) els.apiDocsSearch.value = '';
-    if (els.apiDocsBaseUrl) els.apiDocsBaseUrl.textContent = '-';
     if (els.apiDocsCount) els.apiDocsCount.textContent = 'Carregando...';
     els.goalDonorsCard.hidden = true;
     resetTierForm();
@@ -4005,10 +3811,6 @@
     els.tabApiDocs.addEventListener('click', () => {
       if (hasTab('api') && !apiDocsData) loadApiDocs();
     });
-    els.apiDocsCopyBaseBtn.addEventListener('click', () => {
-      copyApiText(els.apiDocsBaseUrl.textContent, 'Base URL');
-    });
-    els.apiDocsDownloadMdBtn.addEventListener('click', downloadApiDocsMarkdown);
     els.apiDocsToggleAllBtn.addEventListener('click', () => {
       const items = Array.from(els.apiDocsEndpointsList.querySelectorAll(':scope > details'));
       const expand = els.apiDocsToggleAllBtn.getAttribute('aria-expanded') !== 'true';
