@@ -3,9 +3,9 @@ const { sql } = require('../config/database');
 
 const ROOT_ADMIN_EMAIL = (process.env.ROOT_ADMIN_EMAIL || 'inoroel@gmail.com').trim().toLowerCase();
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const OPERATIONAL_TABS = ['estornos', 'recompensas', 'metas', 'doacao'];
+const OPERATIONAL_TABS = ['estornos', 'recompensas', 'metas', 'doacao', 'api'];
 const USERS_TAB = 'usuarios';
-const ALL_TABS = ['estornos', 'recompensas', 'metas', 'doacao', 'usuarios'];
+const ALL_TABS = ['estornos', 'recompensas', 'metas', 'doacao', 'api', 'usuarios'];
 const VALID_ROLES = ['root', 'admin', 'user'];
 
 let ensureTablesPromise = null;
@@ -197,7 +197,7 @@ async function ensureAdminTables() {
         email VARCHAR(255) PRIMARY KEY,
         role VARCHAR(20) NOT NULL DEFAULT 'admin',
         active BOOLEAN NOT NULL DEFAULT true,
-        allowed_tabs JSONB NOT NULL DEFAULT '["estornos","recompensas","metas","doacao","usuarios"]'::jsonb,
+        allowed_tabs JSONB NOT NULL DEFAULT '["estornos","recompensas","metas","doacao","api","usuarios"]'::jsonb,
         created_by VARCHAR(255),
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -207,7 +207,7 @@ async function ensureAdminTables() {
 
     await sql`
       ALTER TABLE admin_users
-      ADD COLUMN IF NOT EXISTS allowed_tabs JSONB NOT NULL DEFAULT '["estornos","recompensas","metas","doacao","usuarios"]'::jsonb
+      ADD COLUMN IF NOT EXISTS allowed_tabs JSONB NOT NULL DEFAULT '["estornos","recompensas","metas","doacao","api","usuarios"]'::jsonb
     `;
 
     const constraintCheck = await sql`

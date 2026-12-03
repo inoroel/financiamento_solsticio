@@ -35,6 +35,7 @@ const {
   updateGoal,
   deleteGoal
 } = require('../services/goalsService');
+const { getPublicApiDocs } = require('../services/apiDocsService');
 
 function handleServiceError(res, error, fallbackMessage) {
   if (error && error.status && error.status < 500) {
@@ -200,6 +201,23 @@ router.delete('/admins/:email', adminActionLimiter, requireAdminOrRoot, async (r
     });
   } catch (error) {
     return handleServiceError(res, error, 'Erro ao remover usuário.');
+  }
+});
+
+/**
+ * GET /api/admin/api-docs
+ * Retorna a especificação completa da API pública para o painel (restrito à aba 'api').
+ */
+router.get('/api-docs', requireTabAccess('api'), (req, res) => {
+  try {
+    const host = req.get('host');
+    const forwardedProto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const proto = forwardedProto || req.protocol || 'https';
+    const baseUrl = host ? `${proto}://${host}` : undefined;
+    const docs = getPublicApiDocs(baseUrl);
+    return res.status(200).json({ success: true, data: docs });
+  } catch (error) {
+    return handleServiceError(res, error, 'Erro ao carregar documentação da API.');
   }
 });
 

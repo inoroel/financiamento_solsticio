@@ -73,6 +73,7 @@
             <button type="button" role="tab" id="tab-recompensas" aria-selected="false" tabindex="-1">Recompensas</button>
             <button type="button" role="tab" id="tab-metas" aria-selected="false" tabindex="-1">Metas</button>
             <button type="button" role="tab" id="tab-doacao" aria-selected="false" tabindex="-1">Doação</button>
+            <button type="button" role="tab" id="tab-api-docs" aria-selected="false" tabindex="-1">Documentação API</button>
             <button type="button" role="tab" id="tab-admins" aria-selected="false" tabindex="-1">Usuários</button>
           </div>
 
@@ -1527,7 +1528,86 @@
             </div>
           </div>
 
-          <!-- Aba 5: Usuários -->
+          <!-- Aba 5: Documentação API -->
+          <div id="panel-api-docs" role="tabpanel" aria-labelledby="tab-api-docs" hidden>
+            <div class="tabpanel-content dashboard-grid">
+              <!-- Visão Geral & Base URL -->
+              <section id="api-docs-overview" class="card" aria-labelledby="api-docs-heading">
+                <div class="section-header section-header-row">
+                  <div>
+                    <h2 id="api-docs-heading">Documentação da API Pública</h2>
+                    <p id="api-docs-summary" class="muted">
+                      Referência interativa dos endpoints públicos para o frontend da página principal, metas em tempo real, doadores e checkout.
+                    </p>
+                  </div>
+                  <div class="row-actions">
+                    <button type="button" id="api-docs-copy-base-btn" class="btn btn-secondary btn-sm">Copiar Base URL</button>
+                    <button type="button" id="api-docs-download-md-btn" class="btn btn-secondary btn-sm">Baixar Markdown (.md)</button>
+                    <button type="button" id="api-docs-toggle-all-btn" class="btn btn-primary btn-sm" aria-expanded="false">Expandir todos</button>
+                  </div>
+                </div>
+
+                <div class="endpoint-row api-base-bar">
+                  <div>
+                    <strong>Base URL da API</strong>
+                    <div id="api-docs-base-url" class="mono-cell">-</div>
+                  </div>
+                  <span class="tab-badge">JSON · UTF-8 · CORS</span>
+                </div>
+
+                <div id="api-docs-status" class="banner" role="status" aria-live="polite" hidden></div>
+
+                <div id="api-docs-highlights" class="api-highlights-grid"></div>
+                <div id="api-docs-notes" class="api-notes-list"></div>
+              </section>
+
+              <!-- Receitas Práticas para Frontend -->
+              <section id="api-docs-recipes-section" class="card" aria-labelledby="api-docs-recipes-heading">
+                <div class="section-header">
+                  <h2 id="api-docs-recipes-heading">Guias Rápidos de Integração (Receitas Frontend)</h2>
+                  <p class="muted">
+                    Fluxos prontos para o desenvolvedor montar placar em tempo real, checkout multi-meios (PIX, Cartão + 3DS e Stellar) e mural de apoiadores.
+                  </p>
+                </div>
+                <div id="api-docs-recipes-list" class="api-accordion-list"></div>
+              </section>
+
+              <!-- Referência Interativa de Endpoints -->
+              <section class="card" aria-labelledby="api-docs-endpoints-heading">
+                <div class="section-header section-header-row">
+                  <div>
+                    <h2 id="api-docs-endpoints-heading">Referência de Endpoints</h2>
+                    <p class="muted">
+                      Clique em qualquer endpoint para ver parâmetros, payloads, exemplos em fetch/cURL, respostas e testar consultas GET ao vivo.
+                    </p>
+                  </div>
+                  <span id="api-docs-count" class="tab-badge">Carregando...</span>
+                </div>
+
+                <div class="api-toolbar">
+                  <search class="api-search-wrap">
+                    <label for="api-docs-search" class="visually-hidden">Buscar endpoint por rota, título ou parâmetro</label>
+                    <input
+                      type="search"
+                      id="api-docs-search"
+                      name="api_search"
+                      placeholder="Buscar por rota, parâmetro, 3DS, metas, tickets..."
+                      maxlength="100"
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      enterkeyhint="search"
+                    >
+                  </search>
+                  <div id="api-docs-category-filters" class="api-filter-pills" role="group" aria-label="Filtrar endpoints por categoria"></div>
+                </div>
+
+                <div id="api-docs-endpoints-list" class="api-accordion-list"></div>
+              </section>
+            </div>
+          </div>
+
+          <!-- Aba 6: Usuários -->
           <div id="panel-admins" role="tabpanel" aria-labelledby="tab-admins" hidden>
             <div class="tabpanel-content">
               <div class="subtabs-shell">
@@ -1659,6 +1739,10 @@
                             <div class="tab-permission-item">
                               <input type="checkbox" id="perm-tab-doacao" name="allowed_tabs" value="doacao">
                               <label for="perm-tab-doacao">Doação</label>
+                            </div>
+                            <div class="tab-permission-item">
+                              <input type="checkbox" id="perm-tab-api" name="allowed_tabs" value="api">
+                              <label for="perm-tab-api">Documentação API</label>
                             </div>
                           </div>
 

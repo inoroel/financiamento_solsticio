@@ -6,6 +6,7 @@
     recompensas: 'Recompensas',
     metas: 'Metas',
     doacao: 'Doação',
+    api: 'Documentação API',
     usuarios: 'Usuários'
   };
 
@@ -75,12 +76,27 @@
     tabRecompensas: document.getElementById('tab-recompensas'),
     tabMetas: document.getElementById('tab-metas'),
     tabDoacao: document.getElementById('tab-doacao'),
+    tabApiDocs: document.getElementById('tab-api-docs'),
     tabAdmins: document.getElementById('tab-admins'),
     panelEstornos: document.getElementById('panel-estornos'),
     panelRecompensas: document.getElementById('panel-recompensas'),
     panelMetas: document.getElementById('panel-metas'),
     panelDoacao: document.getElementById('panel-doacao'),
+    panelApiDocs: document.getElementById('panel-api-docs'),
     panelAdmins: document.getElementById('panel-admins'),
+    apiDocsSummary: document.getElementById('api-docs-summary'),
+    apiDocsBaseUrl: document.getElementById('api-docs-base-url'),
+    apiDocsCopyBaseBtn: document.getElementById('api-docs-copy-base-btn'),
+    apiDocsDownloadMdBtn: document.getElementById('api-docs-download-md-btn'),
+    apiDocsToggleAllBtn: document.getElementById('api-docs-toggle-all-btn'),
+    apiDocsStatus: document.getElementById('api-docs-status'),
+    apiDocsHighlights: document.getElementById('api-docs-highlights'),
+    apiDocsNotes: document.getElementById('api-docs-notes'),
+    apiDocsRecipesList: document.getElementById('api-docs-recipes-list'),
+    apiDocsSearch: document.getElementById('api-docs-search'),
+    apiDocsCategoryFilters: document.getElementById('api-docs-category-filters'),
+    apiDocsCount: document.getElementById('api-docs-count'),
+    apiDocsEndpointsList: document.getElementById('api-docs-endpoints-list'),
     subtabCatalogo: document.getElementById('subtab-catalogo'),
     subtabEntregas: document.getElementById('subtab-entregas'),
     subpanelCatalogo: document.getElementById('subpanel-catalogo'),
@@ -227,6 +243,8 @@
   let donationPopupTimer = null;
   let mainTabsController = null;
   let usersSubtabsController = null;
+  let apiDocsData = null;
+  let apiDocsActiveCategory = 'all';
 
   // =========================================================
   // Acessibilidade de validação (ARIA + fallback :user-invalid)
@@ -813,7 +831,7 @@
     const rawTabs = Array.isArray(user.allowedTabs) ? user.allowedTabs : [];
     const allowedSet = new Set(
       user.isRoot || user.role === 'root'
-        ? ['estornos', 'recompensas', 'metas', 'doacao', 'usuarios']
+        ? ['estornos', 'recompensas', 'metas', 'doacao', 'api', 'usuarios']
         : rawTabs
     );
     if (!canAccessUsersSection()) {
@@ -1145,6 +1163,9 @@
     }
     if (hasTab('doacao')) {
       tasks.push(loadActiveGoalsForDonation());
+    }
+    if (hasTab('api')) {
+      tasks.push(loadApiDocs());
     }
     if (canAccessUsersSection()) {
       tasks.push(loadAdmins());
@@ -2823,6 +2844,781 @@
   }
 
   // =========================================================
+  // Documentação da API Pública (aba restrita 'api')
+  // =========================================================
+  async function copyApiText(text, label) {
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showBanner(els.apiDocsStatus, `${label} copiado para a área de transferência.`, 'success');
+      } else {
+        showBanner(els.apiDocsStatus, `${label}: ${text}`, 'info');
+      }
+    } catch (_) {
+      showBanner(els.apiDocsStatus, `${label}: ${text}`, 'info');
+    }
+  }
+
+  function buildEndpointUrlExample(baseUrl, endpoint) {
+    let resolvedPath = endpoint.path;
+    const pathParams = endpoint.tryIt?.pathParams || [];
+    for (const p of pathParams) {
+      const sample = p.defaultValue || p.placeholder || p.name;
+      resolvedPath = resolvedPath.replace(`:${p.name}`, encodeURIComponent(sample));
+    }
+    const queryParams = (endpoint.tryIt?.queryParams || []).filter((q) => q.defaultValue);
+    if (queryParams.length > 0) {
+      const qs = queryParams.map((q) => `${encodeURIComponent(q.name)}=${encodeURIComponent(q.defaultValue)}`).join('&');
+      resolvedPath += `?${qs}`;
+    }
+    return `${baseUrl}${resolvedPath}`;
+  }
+
+  function buildFetchSnippet(baseUrl, endpoint, requestBody = null) {
+    const url = buildEndpointUrlExample(baseUrl, endpoint);
+    if (endpoint.method === 'GET') {
+      return `const response = await fetch('${url}', {\n  cache: 'no-store'\n});\nconst data = await response.json();`;
+    }
+    const payloadStr = JSON.stringify(requestBody || {}, null, 2);
+    return `const response = await fetch('${url}', {\n  method: '${endpoint.method}',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify(${payloadStr})\n});\nconst data = await response.json();`;
+  }
+
+  function buildCurlSnippet(baseUrl, endpoint, requestBody = null) {
+    const url = buildEndpointUrlExample(baseUrl, endpoint);
+    if (endpoint.method === 'GET') {
+      return `curl -s "${url}"`;
+    }
+    const payloadStr = JSON.stringify(requestBody || {}, null, 2);
+    return `curl -X ${endpoint.method} "${url}" \\\n  -H "Content-Type: application/json" \\\n  -d '${payloadStr}'`;
+  }
+
+  function createCodeShell({ tabs, copyLabel = 'Copiar' }) {
+    const shell = document.createElement('div');
+    shell.className = 'api-code-shell';
+
+    const header = document.createElement('div');
+    header.className = 'api-code-header';
+
+    const tabsWrap = document.createElement('div');
+    tabsWrap.className = 'api-code-tabs';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'api-code-copy-btn';
+    copyBtn.textContent = copyLabel;
+
+    const pre = document.createElement('pre');
+    pre.className = 'api-code-pre';
+
+    let activeIndex = 0;
+    const tabButtons = [];
+
+    const setActive = (idx) => {
+      activeIndex = idx;
+      tabButtons.forEach((btn, i) => {
+        btn.classList.toggle('is-active', i === idx);
+      });
+      pre.textContent = tabs[idx]?.content || '';
+    };
+
+    tabs.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'api-code-tab';
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => setActive(idx));
+      tabButtons.push(btn);
+      tabsWrap.append(btn);
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      const text = tabs[activeIndex]?.content || '';
+      if (!text) return;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        }
+        const prev = copyBtn.textContent;
+        copyBtn.textContent = 'Copiado!';
+        setTimeout(() => {
+          copyBtn.textContent = prev;
+        }, 1400);
+      } catch (_) {
+        copyApiText(text, tabs[activeIndex]?.label || 'Código');
+      }
+    });
+
+    setActive(0);
+    header.append(tabsWrap, copyBtn);
+    shell.append(header, pre);
+    return shell;
+  }
+
+  function formatApiPathElement(pathText) {
+    const code = document.createElement('code');
+    code.className = 'api-endpoint-path';
+    const parts = String(pathText || '').split(/(:[a-zA-Z0-9_]+)/g);
+    for (const part of parts) {
+      if (!part) continue;
+      if (part.startsWith(':')) {
+        const span = document.createElement('span');
+        span.className = 'api-path-param';
+        span.textContent = part;
+        code.append(span);
+      } else {
+        code.append(document.createTextNode(part));
+      }
+    }
+    return code;
+  }
+
+  function renderApiDocsOverview(docs) {
+    els.apiDocsBaseUrl.textContent = docs.meta?.baseUrl || window.location.origin;
+    if (docs.meta?.summary && els.apiDocsSummary) {
+      els.apiDocsSummary.textContent = docs.meta.summary;
+    }
+
+    const highlights = Array.isArray(docs.highlights) ? docs.highlights : [];
+    const hlNodes = highlights.map((item) => {
+      const card = document.createElement('div');
+      card.className = 'api-highlight-card';
+
+      const label = document.createElement('div');
+      label.className = 'api-highlight-label';
+      label.textContent = item.title;
+
+      const value = document.createElement('div');
+      value.className = 'api-highlight-value';
+      value.textContent = item.value;
+
+      const desc = document.createElement('p');
+      desc.className = 'api-highlight-desc';
+      desc.textContent = item.description;
+
+      card.append(label, value, desc);
+      return card;
+    });
+    els.apiDocsHighlights.replaceChildren(...hlNodes);
+
+    const notes = Array.isArray(docs.importantNotes) ? docs.importantNotes : [];
+    const noteNodes = notes.map((note) => {
+      const box = document.createElement('div');
+      box.className = `api-note-item${note.level === 'warning' ? ' is-warning' : ''}`;
+
+      const strong = document.createElement('strong');
+      strong.textContent = note.title;
+
+      const span = document.createElement('span');
+      span.textContent = note.text;
+
+      box.append(strong, span);
+      return box;
+    });
+    els.apiDocsNotes.replaceChildren(...noteNodes);
+  }
+
+  function renderApiRecipes(recipes) {
+    if (!Array.isArray(recipes) || recipes.length === 0) {
+      els.apiDocsRecipesList.replaceChildren();
+      return;
+    }
+
+    const nodes = recipes.map((recipe, idx) => {
+      const details = document.createElement('details');
+      details.className = 'api-endpoint-card';
+      if (idx === 0) details.open = true;
+
+      const summary = document.createElement('summary');
+      summary.className = 'api-endpoint-summary';
+
+      const badge = document.createElement('span');
+      badge.className = 'tab-badge';
+      badge.textContent = 'Guia';
+
+      const title = document.createElement('span');
+      title.className = 'api-endpoint-path';
+      title.textContent = recipe.title;
+
+      const sub = document.createElement('span');
+      sub.className = 'api-endpoint-title';
+      sub.textContent = recipe.summary;
+
+      summary.append(badge, title, sub);
+
+      const body = document.createElement('div');
+      body.className = 'api-endpoint-body';
+
+      if (Array.isArray(recipe.steps) && recipe.steps.length > 0) {
+        const ol = document.createElement('ol');
+        ol.className = 'api-steps-list';
+        for (const step of recipe.steps) {
+          const li = document.createElement('li');
+          li.textContent = step;
+          ol.append(li);
+        }
+        body.append(ol);
+      }
+
+      if (recipe.code) {
+        body.append(
+          createCodeShell({
+            tabs: [{ label: recipe.codeLabel || 'JavaScript', content: recipe.code }]
+          })
+        );
+      }
+
+      details.append(summary, body);
+      return details;
+    });
+
+    els.apiDocsRecipesList.replaceChildren(...nodes);
+  }
+
+  function renderApiCategoryFilters(categories) {
+    const list = Array.isArray(categories) ? categories : [{ id: 'all', label: 'Todos' }];
+    const nodes = list.map((cat) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `api-filter-pill${apiDocsActiveCategory === cat.id ? ' is-active' : ''}`;
+      btn.textContent = cat.label;
+      btn.setAttribute('aria-pressed', String(apiDocsActiveCategory === cat.id));
+      btn.addEventListener('click', () => {
+        apiDocsActiveCategory = cat.id;
+        renderApiCategoryFilters(list);
+        renderApiEndpoints();
+      });
+      return btn;
+    });
+    els.apiDocsCategoryFilters.replaceChildren(...nodes);
+  }
+
+  function createEndpointParamsSection(params) {
+    const section = document.createElement('div');
+    const heading = document.createElement('h3');
+    heading.className = 'api-sub-heading';
+    heading.textContent = 'Parâmetros';
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'table-wrapper table-wrapper-full';
+
+    const table = document.createElement('table');
+    table.className = 'table-api-params';
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['Nome', 'Local', 'Tipo', 'Obrigatório', 'Descrição']) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = label;
+      headRow.append(th);
+    }
+    thead.append(headRow);
+
+    const tbody = document.createElement('tbody');
+    for (const p of params) {
+      const tr = document.createElement('tr');
+
+      const thName = document.createElement('th');
+      thName.scope = 'row';
+      thName.className = 'mono-cell';
+      thName.textContent = p.name;
+
+      const tdLoc = document.createElement('td');
+      tdLoc.textContent = p.location;
+
+      const tdType = document.createElement('td');
+      tdType.className = 'mono-cell';
+      tdType.textContent = p.type;
+
+      const tdReq = document.createElement('td');
+      const reqBadge = document.createElement('span');
+      reqBadge.className = `api-req-badge ${p.required ? 'is-required' : 'is-optional'}`;
+      reqBadge.textContent = p.required ? 'Obrigatório' : 'Opcional';
+      tdReq.append(reqBadge);
+
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = p.description;
+
+      tr.append(thName, tdLoc, tdType, tdReq, tdDesc);
+      tbody.append(tr);
+    }
+
+    table.append(thead, tbody);
+    wrapper.append(table);
+    section.append(heading, wrapper);
+    return section;
+  }
+
+  function createEndpointExamplesSection(baseUrl, endpoint) {
+    const section = document.createElement('div');
+    const heading = document.createElement('h3');
+    heading.className = 'api-sub-heading';
+    heading.textContent = endpoint.method === 'GET' ? 'Exemplos de requisição' : 'Exemplos de payload e chamada';
+    section.append(heading);
+
+    const variants = Array.isArray(endpoint.requestVariants) && endpoint.requestVariants.length > 0
+      ? endpoint.requestVariants
+      : null;
+
+    if (!variants) {
+      const urlExample = buildEndpointUrlExample(baseUrl, endpoint);
+      const tabs =
+        endpoint.method === 'GET'
+          ? [
+              { label: 'URL', content: urlExample },
+              { label: 'fetch (JS)', content: buildFetchSnippet(baseUrl, endpoint) },
+              { label: 'cURL', content: buildCurlSnippet(baseUrl, endpoint) }
+            ]
+          : [
+              { label: 'fetch (JS)', content: buildFetchSnippet(baseUrl, endpoint) },
+              { label: 'cURL', content: buildCurlSnippet(baseUrl, endpoint) }
+            ];
+      section.append(createCodeShell({ tabs }));
+      return section;
+    }
+
+    const pillsWrap = document.createElement('div');
+    pillsWrap.className = 'api-filter-pills';
+    const noteEl = document.createElement('p');
+    noteEl.className = 'api-variant-note';
+    const shellMount = document.createElement('div');
+
+    let activeVariantIdx = 0;
+    const renderVariant = (idx) => {
+      activeVariantIdx = idx;
+      Array.from(pillsWrap.children).forEach((btn, i) => {
+        btn.classList.toggle('is-active', i === idx);
+        btn.setAttribute('aria-pressed', String(i === idx));
+      });
+      const v = variants[idx];
+      noteEl.textContent = v.note || '';
+      noteEl.hidden = !v.note;
+      shellMount.replaceChildren(
+        createCodeShell({
+          tabs: [
+            { label: 'JSON Body', content: JSON.stringify(v.body, null, 2) },
+            { label: 'fetch (JS)', content: buildFetchSnippet(baseUrl, endpoint, v.body) },
+            { label: 'cURL', content: buildCurlSnippet(baseUrl, endpoint, v.body) }
+          ]
+        })
+      );
+    };
+
+    if (variants.length > 1) {
+      variants.forEach((v, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'api-filter-pill';
+        btn.textContent = v.label;
+        btn.addEventListener('click', () => renderVariant(idx));
+        pillsWrap.append(btn);
+      });
+      section.append(pillsWrap);
+    }
+
+    section.append(noteEl, shellMount);
+    renderVariant(activeVariantIdx);
+    return section;
+  }
+
+  function createEndpointResponsesSection(responses) {
+    const section = document.createElement('div');
+    const heading = document.createElement('h3');
+    heading.className = 'api-sub-heading';
+    heading.textContent = 'Respostas esperadas';
+
+    const tabs = responses.map((r) => ({
+      label: r.label || String(r.status),
+      content: JSON.stringify(r.body, null, 2)
+    }));
+
+    section.append(heading, createCodeShell({ tabs }));
+    return section;
+  }
+
+  function createEndpointTryItSection(baseUrl, endpoint) {
+    const box = document.createElement('div');
+    box.className = 'api-try-box';
+
+    const heading = document.createElement('h3');
+    heading.className = 'api-sub-heading';
+    heading.textContent = 'Testar ao vivo (GET)';
+    box.append(heading);
+
+    const pathParams = endpoint.tryIt?.pathParams || [];
+    const queryParams = endpoint.tryIt?.queryParams || [];
+    const pathInputs = new Map();
+    const queryInputs = new Map();
+
+    if (pathParams.length > 0 || queryParams.length > 0) {
+      const grid = document.createElement('div');
+      grid.className = 'api-try-grid';
+
+      for (const p of pathParams) {
+        const field = document.createElement('div');
+        field.className = 'field field-compact';
+        const inputId = `try-${endpoint.id}-path-${p.name}`;
+        const label = document.createElement('label');
+        label.htmlFor = inputId;
+        label.textContent = `:${p.name} (path)`;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.id = inputId;
+        input.value = p.defaultValue || '';
+        input.placeholder = p.placeholder || p.name;
+        input.autocorrect = 'off';
+        input.autocapitalize = 'none';
+        input.spellcheck = false;
+        field.append(label, input);
+        grid.append(field);
+        pathInputs.set(p.name, input);
+      }
+
+      for (const q of queryParams) {
+        const field = document.createElement('div');
+        field.className = 'field field-compact';
+        const inputId = `try-${endpoint.id}-query-${q.name}`;
+        const label = document.createElement('label');
+        label.htmlFor = inputId;
+        label.textContent = `${q.name} (query)`;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.id = inputId;
+        input.value = q.defaultValue || '';
+        input.placeholder = q.placeholder || '';
+        input.autocorrect = 'off';
+        input.autocapitalize = 'none';
+        input.spellcheck = false;
+        field.append(label, input);
+        grid.append(field);
+        queryInputs.set(q.name, input);
+      }
+
+      box.append(grid);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'api-try-actions';
+
+    const runBtn = document.createElement('button');
+    runBtn.type = 'button';
+    runBtn.className = 'btn btn-primary btn-sm';
+    runBtn.textContent = 'Executar GET';
+
+    const previewUrl = document.createElement('span');
+    previewUrl.className = 'mono-cell';
+
+    const resultWrap = document.createElement('div');
+    resultWrap.className = 'api-try-result';
+    resultWrap.hidden = true;
+
+    const buildLiveUrl = () => {
+      let path = endpoint.path;
+      for (const [name, input] of pathInputs.entries()) {
+        const val = input.value.trim();
+        path = path.replace(`:${name}`, encodeURIComponent(val || name));
+      }
+      const qsParts = [];
+      for (const [name, input] of queryInputs.entries()) {
+        const val = input.value.trim();
+        if (val) {
+          qsParts.push(`${encodeURIComponent(name)}=${encodeURIComponent(val)}`);
+        }
+      }
+      return `${baseUrl}${path}${qsParts.length ? `?${qsParts.join('&')}` : ''}`;
+    };
+
+    const refreshPreview = () => {
+      previewUrl.textContent = buildLiveUrl();
+    };
+
+    pathInputs.forEach((input) => input.addEventListener('input', refreshPreview));
+    queryInputs.forEach((input) => input.addEventListener('input', refreshPreview));
+    refreshPreview();
+
+    runBtn.addEventListener('click', async () => {
+      for (const p of pathParams) {
+        const input = pathInputs.get(p.name);
+        if (!input?.value.trim()) {
+          resultWrap.hidden = false;
+          const errBanner = document.createElement('div');
+          errBanner.className = 'banner banner-error';
+          errBanner.textContent = `Informe o parâmetro de rota :${p.name} antes de testar.`;
+          resultWrap.replaceChildren(errBanner);
+          input?.focus();
+          return;
+        }
+      }
+
+      const targetUrl = buildLiveUrl();
+      runBtn.disabled = true;
+      runBtn.textContent = 'Consultando...';
+      const startedAt = performance.now();
+
+      try {
+        const res = await fetch(targetUrl, { cache: 'no-store' });
+        const elapsedMs = Math.round(performance.now() - startedAt);
+        const contentType = res.headers.get('content-type') || '';
+        const payloadText = contentType.includes('application/json')
+          ? JSON.stringify(await res.json(), null, 2)
+          : await res.text();
+
+        const statusRow = document.createElement('div');
+        statusRow.className = 'api-meta-chips';
+
+        const statusPill = document.createElement('span');
+        statusPill.className = `status-pill ${res.ok ? 'status-ok' : 'status-danger'}`;
+        statusPill.textContent = `HTTP ${res.status}`;
+
+        const timePill = document.createElement('span');
+        timePill.className = 'tab-badge';
+        timePill.textContent = `${elapsedMs} ms`;
+
+        statusRow.append(statusPill, timePill);
+
+        const codeShell = createCodeShell({
+          tabs: [{ label: `Resposta (${res.status})`, content: payloadText }],
+          copyLabel: 'Copiar resposta'
+        });
+
+        resultWrap.hidden = false;
+        resultWrap.replaceChildren(statusRow, codeShell);
+      } catch (err) {
+        resultWrap.hidden = false;
+        const errBanner = document.createElement('div');
+        errBanner.className = 'banner banner-error';
+        errBanner.textContent = `Falha na consulta: ${err?.message || 'Erro de rede'}`;
+        resultWrap.replaceChildren(errBanner);
+      } finally {
+        runBtn.disabled = false;
+        runBtn.textContent = 'Executar GET';
+      }
+    });
+
+    actions.append(runBtn, previewUrl);
+    box.append(actions, resultWrap);
+    return box;
+  }
+
+  function syncApiDocsToggleAllState() {
+    if (!els.apiDocsToggleAllBtn) return;
+    const items = Array.from(els.apiDocsEndpointsList.querySelectorAll(':scope > details'));
+    const allOpen = items.length > 0 && items.every((item) => item.open);
+    els.apiDocsToggleAllBtn.setAttribute('aria-expanded', String(allOpen));
+    els.apiDocsToggleAllBtn.textContent = allOpen ? 'Recolher todos' : 'Expandir todos';
+    els.apiDocsToggleAllBtn.disabled = items.length === 0;
+  }
+
+  function renderApiEndpoints() {
+    if (!apiDocsData) return;
+
+    const allEndpoints = Array.isArray(apiDocsData.endpoints) ? apiDocsData.endpoints : [];
+    const query = (els.apiDocsSearch.value || '').trim().toLowerCase();
+    const baseUrl = apiDocsData.meta?.baseUrl || window.location.origin;
+
+    const filtered = allEndpoints.filter((ep) => {
+      if (apiDocsActiveCategory !== 'all' && ep.category !== apiDocsActiveCategory) {
+        return false;
+      }
+      if (!query) return true;
+      const paramText = (ep.params || []).map((p) => `${p.name} ${p.description}`).join(' ');
+      const haystack = `${ep.method} ${ep.path} ${ep.title} ${ep.summary} ${ep.description} ${ep.category} ${paramText}`.toLowerCase();
+      return haystack.includes(query);
+    });
+
+    els.apiDocsCount.textContent = `Exibindo ${filtered.length} de ${allEndpoints.length} endpoints`;
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'api-empty-state';
+      empty.textContent = 'Nenhum endpoint encontrado para o filtro aplicado.';
+      els.apiDocsEndpointsList.replaceChildren(empty);
+      syncApiDocsToggleAllState();
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    for (const ep of filtered) {
+      const details = document.createElement('details');
+      details.className = 'api-endpoint-card';
+
+      const summary = document.createElement('summary');
+      summary.className = 'api-endpoint-summary';
+
+      const methodBadge = document.createElement('span');
+      methodBadge.className = `http-badge ${ep.method === 'POST' ? 'http-badge-post' : 'http-badge-get'}`;
+      methodBadge.textContent = ep.method;
+
+      const pathEl = formatApiPathElement(ep.path);
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'api-endpoint-title';
+      titleEl.textContent = ep.title;
+
+      const metaWrap = document.createElement('span');
+      metaWrap.className = 'api-endpoint-meta';
+
+      const authBadge = document.createElement('span');
+      authBadge.className = 'tab-badge';
+      authBadge.textContent = ep.auth || 'Público';
+      metaWrap.append(authBadge);
+
+      if (ep.cachePolicy === 'no-store') {
+        const cacheBadge = document.createElement('span');
+        cacheBadge.className = 'tab-badge';
+        cacheBadge.textContent = 'Tempo real';
+        metaWrap.append(cacheBadge);
+      }
+
+      summary.append(methodBadge, pathEl, titleEl, metaWrap);
+
+      const body = document.createElement('div');
+      body.className = 'api-endpoint-body';
+
+      const desc = document.createElement('p');
+      desc.className = 'api-endpoint-desc';
+      desc.textContent = `${ep.summary} ${ep.description || ''}`.trim();
+
+      const chips = document.createElement('div');
+      chips.className = 'api-meta-chips';
+      for (const chipText of [
+        `Autenticação: ${ep.auth || 'Público'}`,
+        `Rate limit: ${ep.rateLimit || 'Padrão'}`,
+        `Cache: ${ep.cachePolicy || 'Padrão'}`
+      ]) {
+        const chip = document.createElement('span');
+        chip.className = 'tab-badge';
+        chip.textContent = chipText;
+        chips.append(chip);
+      }
+
+      body.append(desc, chips);
+
+      if (Array.isArray(ep.params) && ep.params.length > 0) {
+        body.append(createEndpointParamsSection(ep.params));
+      }
+
+      body.append(createEndpointExamplesSection(baseUrl, ep));
+
+      if (Array.isArray(ep.responses) && ep.responses.length > 0) {
+        body.append(createEndpointResponsesSection(ep.responses));
+      }
+
+      if (ep.tryIt?.enabled) {
+        body.append(createEndpointTryItSection(baseUrl, ep));
+      }
+
+      details.append(summary, body);
+      fragment.append(details);
+    }
+
+    els.apiDocsEndpointsList.replaceChildren(fragment);
+    syncApiDocsToggleAllState();
+  }
+
+  function buildApiDocsMarkdown(docs) {
+    const baseUrl = docs.meta?.baseUrl || window.location.origin;
+    const lines = [
+      `# ${docs.meta?.title || 'API Pública — Financiamento Solstício'}`,
+      '',
+      `**Base URL:** \`${baseUrl}\`  `,
+      `**Versão:** ${docs.meta?.version || '2.0'}  `,
+      '',
+      docs.meta?.summary || '',
+      '',
+      '## Avisos Importantes',
+      ''
+    ];
+
+    for (const note of docs.importantNotes || []) {
+      lines.push(`- **${note.title}:** ${note.text}`);
+    }
+
+    lines.push('', '## Guias Rápidos (Receitas Frontend)', '');
+    for (const recipe of docs.recipes || []) {
+      lines.push(`### ${recipe.title}`, '', recipe.summary, '');
+      (recipe.steps || []).forEach((s, i) => lines.push(`${i + 1}. ${s}`));
+      if (recipe.code) {
+        lines.push('', '```js', recipe.code, '```');
+      }
+      lines.push('');
+    }
+
+    lines.push('## Endpoints', '');
+    for (const ep of docs.endpoints || []) {
+      lines.push(`### \`${ep.method} ${ep.path}\` — ${ep.title}`, '');
+      lines.push(ep.summary, '', ep.description || '', '');
+      lines.push(`- **Autenticação:** ${ep.auth || 'Público'}`);
+      lines.push(`- **Rate limit:** ${ep.rateLimit || 'Padrão'}`);
+      lines.push(`- **Cache:** ${ep.cachePolicy || 'Padrão'}`, '');
+
+      if (ep.params?.length) {
+        lines.push('| Parâmetro | Local | Tipo | Obrigatório | Descrição |');
+        lines.push('|---|---|---|---|---|');
+        for (const p of ep.params) {
+          lines.push(`| \`${p.name}\` | ${p.location} | \`${p.type}\` | ${p.required ? 'Sim' : 'Não'} | ${p.description} |`);
+        }
+        lines.push('');
+      }
+
+      if (ep.requestVariants?.length) {
+        for (const v of ep.requestVariants) {
+          lines.push(`#### Payload (${v.label})`, '');
+          if (v.note) lines.push(v.note, '');
+          lines.push('```json', JSON.stringify(v.body, null, 2), '```', '');
+          lines.push('```js', buildFetchSnippet(baseUrl, ep, v.body), '```', '');
+        }
+      } else {
+        lines.push('```js', buildFetchSnippet(baseUrl, ep), '```', '');
+      }
+
+      for (const r of ep.responses || []) {
+        lines.push(`#### Resposta (${r.label || r.status})`, '', '```json', JSON.stringify(r.body, null, 2), '```', '');
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  function downloadApiDocsMarkdown() {
+    if (!apiDocsData) return;
+    const md = buildApiDocsMarkdown(apiDocsData);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'api-financiamento-solsticio.md';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showBanner(els.apiDocsStatus, 'Arquivo api-financiamento-solsticio.md baixado.', 'success');
+  }
+
+  async function loadApiDocs() {
+    if (!hasTab('api')) return;
+    hideBanner(els.apiDocsStatus);
+
+    const { response, body } = await apiFetch('/api/admin/api-docs');
+    if (isSessionInvalidResponse(response, body)) {
+      handleUnauthorized(body?.error || 'Sessão expirada.');
+      return;
+    }
+    if (!response.ok || !body?.data) {
+      showBanner(els.apiDocsStatus, body?.error || 'Erro ao carregar documentação da API.', 'error');
+      els.apiDocsCount.textContent = 'Indisponível';
+      return;
+    }
+
+    apiDocsData = body.data;
+    renderApiDocsOverview(apiDocsData);
+    renderApiRecipes(apiDocsData.recipes);
+    renderApiCategoryFilters(apiDocsData.categories);
+    renderApiEndpoints();
+  }
+
+  // =========================================================
   // Ações de estorno e gestão de admins
   // =========================================================
   async function handleRefundSubmit(event) {
@@ -3137,6 +3933,8 @@
     allRewards = [];
     allDonors = [];
     allUsers = [];
+    apiDocsData = null;
+    apiDocsActiveCategory = 'all';
     activeGoalsForDonation = [];
     activeMainGoalSlug = null;
     selectedGoalForDonors = null;
@@ -3149,6 +3947,14 @@
     els.deliveriesTbody.replaceChildren();
     els.goalsTbody.replaceChildren();
     els.goalDonorsTbody.replaceChildren();
+    els.apiDocsHighlights.replaceChildren();
+    els.apiDocsNotes.replaceChildren();
+    els.apiDocsRecipesList.replaceChildren();
+    els.apiDocsCategoryFilters.replaceChildren();
+    els.apiDocsEndpointsList.replaceChildren();
+    if (els.apiDocsSearch) els.apiDocsSearch.value = '';
+    if (els.apiDocsBaseUrl) els.apiDocsBaseUrl.textContent = '-';
+    if (els.apiDocsCount) els.apiDocsCount.textContent = 'Carregando...';
     els.goalDonorsCard.hidden = true;
     resetTierForm();
     resetRewardForm();
@@ -3165,6 +3971,7 @@
     hideBanner(els.goalResult);
     hideBanner(els.goalDonorsStatus);
     hideBanner(els.goalsCopyStatus);
+    hideBanner(els.apiDocsStatus);
     handleUnauthorized();
   }
 
@@ -3177,6 +3984,7 @@
       { key: 'recompensas', tab: els.tabRecompensas, panel: els.panelRecompensas },
       { key: 'metas', tab: els.tabMetas, panel: els.panelMetas },
       { key: 'doacao', tab: els.tabDoacao, panel: els.panelDoacao },
+      { key: 'api', tab: els.tabApiDocs, panel: els.panelApiDocs },
       { key: 'usuarios', tab: els.tabAdmins, panel: els.panelAdmins }
     ]);
 
@@ -3194,6 +4002,31 @@
     els.tabDoacao.addEventListener('click', () => {
       if (hasTab('doacao')) loadActiveGoalsForDonation();
     });
+    els.tabApiDocs.addEventListener('click', () => {
+      if (hasTab('api') && !apiDocsData) loadApiDocs();
+    });
+    els.apiDocsCopyBaseBtn.addEventListener('click', () => {
+      copyApiText(els.apiDocsBaseUrl.textContent, 'Base URL');
+    });
+    els.apiDocsDownloadMdBtn.addEventListener('click', downloadApiDocsMarkdown);
+    els.apiDocsToggleAllBtn.addEventListener('click', () => {
+      const items = Array.from(els.apiDocsEndpointsList.querySelectorAll(':scope > details'));
+      const expand = els.apiDocsToggleAllBtn.getAttribute('aria-expanded') !== 'true';
+      for (const item of items) {
+        item.open = expand;
+      }
+      syncApiDocsToggleAllState();
+    });
+    els.apiDocsEndpointsList.addEventListener(
+      'toggle',
+      (event) => {
+        if (event.target.matches('#api-docs-endpoints-list > details')) {
+          syncApiDocsToggleAllState();
+        }
+      },
+      { capture: true }
+    );
+    els.apiDocsSearch.addEventListener('input', renderApiEndpoints);
     els.donateMetaSelect.addEventListener('change', syncDonationGoalMode);
     els.donateForm.querySelectorAll('input[name="tipo_pagamento"]').forEach((radio) => {
       radio.addEventListener('change', syncDonationFormState);
